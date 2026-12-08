@@ -2378,6 +2378,24 @@ Toch exporteren? (Tip: gebruik eerst het controle-overzicht.)`,
     )
   )
     return;
+  // Pagina's per naamvak hoort bij iedereen gelijk te zijn (zelfde toets).
+  if (todo.length >= 2) {
+    const rc = ratioCheck(todo);
+    if (rc.odd.length) {
+      const names = rc.odd.slice(0, 8).map((r) => `${docText(r.d)} (${fmtRatio(r.ratio)})`).join(', ') + (rc.odd.length > 8 ? ', …' : '');
+      if (
+        !confirm(
+          `Het aantal pagina's per naamvak hoort bij iedereen gelijk te zijn (${normText(rc.norm)}), maar wijkt af bij ${kandidaten(rc.odd.length)}: ${names}.
+
+Mogelijk is er een naamvak gemist of verkeerd gesplitst. Toch exporteren?
+(Annuleren opent het controle-overzicht met de lijst.)`,
+        )
+      ) {
+        openOverview();
+        return;
+      }
+    }
+  }
   const noName = todo.filter((d) => !d.pages.some((p) => p.boxes.length));
   if (noName.length && !confirm(`${noName.length} document(en) hebben geen enkel vak. Die worden zonder wijzigingen (maar wel als nieuwe afbeelding) geëxporteerd. Doorgaan?`)) return;
 
@@ -2739,6 +2757,75 @@ function openTemplates() {
 // ───────────────────────── Controle-overzicht ─────────────────────────
 
 /**
+ * Pagina's per naamvak per document. Bij een klas met dezelfde toets hoort dat overal gelijk te
+ * zijn; de waarde die het vaakst voorkomt is de norm, de rest (en documenten zonder naamvak) wijkt af.
+ */
+function ratioCheck(list: Doc[]) {
+  const key = (r: number) => r.toFixed(2);
+  const rows = list.map((d) => {
+    const naam = d.pages.reduce((a, p) => a + p.boxes.filter((b) => b.kind === 'naam').length, 0);
+    return { d, pages: d.pages.length, naam, ratio: naam ? d.pages.length / naam : null };
+  });
+  const count = new Map<string, number>();
+  for (const r of rows) if (r.ratio !== null) count.set(key(r.ratio), (count.get(key(r.ratio)) ?? 0) + 1);
+  let norm: number | null = null;
+  let best = 0;
+  for (const r of rows)
+    if (r.ratio !== null && count.get(key(r.ratio))! > best) {
+      best = count.get(key(r.ratio))!;
+      norm = r.ratio;
+    }
+  // Geen waarde die vaker dan één keer voorkomt: geen norm, dan wijkt elke waarde af (als ze verschillen).
+  if (best < 2) norm = null;
+  const spread = count.size > 1;
+  const out = rows.map((r) => ({ ...r, odd: r.ratio === null || (norm !== null ? key(r.ratio) !== key(norm) : spread) }));
+  return { rows: out, norm, odd: out.filter((r) => r.odd) };
+}
+
+const kandidaten = (n: number) => (n === 1 ? '1 kandidaat' : `${n} kandidaten`);
+const normText = (norm: number | null) => (norm === null ? 'geen waarde komt vaker voor' : `meestal ${fmtRatio(norm)}`);
+const fmtRatio = (r: number | null) => (r === null ? '–' : Number.isInteger(r) ? String(r) : r.toFixed(2).replace('.', ','));
+
+/** Tabel "pagina's per naamvak" voor het controle-overzicht; afwijkingen gekleurd. */
+function ratioSection(list: Doc[], open: (d: Doc) => void): HTMLElement | null {
+  if (list.length < 2) return null;
+  const rc = ratioCheck(list);
+  const head = rc.odd.length
+    ? `Pagina's per naamvak: ${kandidaten(rc.odd.length)} wijk${rc.odd.length === 1 ? 't' : 'en'} af (${normText(rc.norm)})`
+    : `Pagina's per naamvak: overal ${fmtRatio(rc.norm)} ✓`;
+  return el(
+    'details',
+    { class: 'more ov-ratio' + (rc.odd.length ? ' has-odd' : ''), open: rc.odd.length > 0 },
+    el('summary', {}, head),
+    el(
+      'p',
+      { class: 'note' },
+      "Aantal pagina's gedeeld door het aantal naamvakken. Bij dezelfde toets hoort dat voor iedereen gelijk te zijn. Wijkt het af, dan is er misschien een naamvak gemist (te hoog of geen naamvak), dubbel gevonden (te laag) of verkeerd gesplitst. Klik op een rij om het document te openen.",
+    ),
+    el(
+      'table',
+      { class: 'an-table' },
+      el('thead', {}, el('tr', {}, el('th', {}, 'Kandidaat'), el('th', {}, 'Bestand'), el('th', {}, "Pagina's"), el('th', {}, 'Naamvakken'), el('th', {}, "Pagina's per naamvak"))),
+      el(
+        'tbody',
+        {},
+        ...rc.rows.map((r) =>
+          el(
+            'tr',
+            { class: 'clickable' + (r.odd ? (r.naam ? ' odd-warn' : ' odd-err') : ''), title: r.odd ? (r.naam ? `Wijkt af: ${normText(rc.norm)}` : 'Geen naamvak gevonden') : 'Open dit document', onclick: () => open(r.d) },
+            el('td', {}, docText(r.d)),
+            el('td', {}, r.d.name),
+            el('td', {}, String(r.pages)),
+            el('td', {}, String(r.naam)),
+            el('td', {}, r.odd ? `${fmtRatio(r.ratio)} ⚠` : fmtRatio(r.ratio)),
+          ),
+        ),
+      ),
+    ),
+  );
+}
+
+/**
  * Toont van elke pagina een uitsnede van het eindresultaat: rond de vakken, of (zonder vakken)
  * de bovenkant van de pagina, waar namen meestal staan. Zo controleer je een hele klas in één keer.
  */
@@ -2784,6 +2871,13 @@ function openOverview() {
       'div',
       { class: 'dbody' },
       el('p', { class: 'note', style: 'margin-top:0' }, 'Zo ziet de uitvoer eruit. Staat er nog ergens een naam of nummer? Klik op de pagina om hem te openen en een vak te tekenen.'),
+      ratioSection(list, (d) => {
+        cur = d;
+        curPage = 0;
+        selBox = null;
+        close();
+        renderAll();
+      }),
       el('label', { class: 'check' }, onlyEmpty, el('span', {}, "Alleen pagina's zonder vakken tonen")),
       grid,
     ),

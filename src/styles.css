@@ -2438,3 +2438,20 @@ dialog.qf.m-uitvoer .qf-x {
   border-left: 2px solid var(--border);
   padding-left: 10px;
 }
+
+/* Controle-overzicht: pagina's per naamvak */
+.ov-ratio {
+  margin: 0 0 12px;
+}
+.ov-ratio.has-odd > summary {
+  color: var(--warn);
+  font-weight: 600;
+}
+.an-table tr.odd-warn td {
+  background: var(--warn-bg);
+  color: var(--warn);
+}
+.an-table tr.odd-err td {
+  background: var(--err-bg);
+  color: var(--err);
+}
