@@ -1345,10 +1345,12 @@ async function addCompleted(adds: { page: unknown; box: Omit<Box, 'id'> }[]): Pr
 function autoSplitClasses(): { msg: string; actions: ToastAction[]; review: Doc[][] } | null {
   const splits: { name: string; parts: Doc[]; per: string }[] = [];
   const maybe: Doc[] = [];
+  let checked = false;
   for (const d of [...docs]) {
     if (d.status !== 'klaar' || d.splitChecked) continue;
     if (d.pages.some((p) => p.detect === 'bezig' || p.detect === 'nog niet')) continue;
     d.splitChecked = true;
+    checked = true;
     if (!S.autoSplit) continue;
     const { result: res, log } = analyzeClassSplit(d.pages);
     if (!res) continue;
@@ -1367,7 +1369,8 @@ function autoSplitClasses(): { msg: string; actions: ToastAction[]; review: Doc[
       splits.push({ name, parts, per: lo === hi ? `${lo} pagina${lo === 1 ? '' : "'s"}` : `${lo} tot ${hi} pagina's` });
     }
   }
-  if (maybe.length) renderDocList();
+  // Ook zonder splitsing opnieuw tekenen: dan verschijnt "niet gesplitst – waarom?" in de lijst.
+  if (checked) renderDocList();
   if (!splits.length && !maybe.length) return null;
   const maybeMsg = maybe.length
     ? maybe.length === 1
@@ -1463,6 +1466,17 @@ function docChips(d: Doc) {
         },
       }, `✂ ${d.splitSuggest.length + 1} toetsen? Bekijken`),
     );
+  if (!busy && unsplitBig(d))
+    chips.push(
+      el('button', {
+        class: 'chip act',
+        title: 'Dit bestand is groot maar niet automatisch opgedeeld. Klik om te zien waarom, of om zelf te splitsen.',
+        onclick: (e: Event) => {
+          e.stopPropagation();
+          openAnalysis(d);
+        },
+      }, '✂ niet gesplitst – waarom?'),
+    );
   if (d.splitInfo) {
     // Deel van een gesplitste scan: één klik naar de splitsweergave.
     const g = splitGroup(d);
@@ -1491,6 +1505,18 @@ function docChips(d: Doc) {
     );
   if (d.exported) chips.push(el('span', { class: 'chip ok' }, '✓ geëxporteerd'));
   return chips;
+}
+
+/**
+ * Groot bestand dat niet (automatisch) gesplitst is: mogelijk een klassenscan die de heuristiek
+ * niet herkende. Groot = alleen bestand met ≥ 6 pagina's, of ≥ 2× de mediaan van de andere.
+ */
+function unsplitBig(d: Doc): boolean {
+  if (d.status !== 'klaar' || d.splitInfo || d.splitSuggest || !d.splitChecked) return false;
+  const others = docs.filter((o) => o !== d && o.status === 'klaar').map((o) => o.pages.length).sort((a, b) => a - b);
+  if (!others.length) return d.pages.length >= 6;
+  const med = others[Math.floor(others.length / 2)];
+  return d.pages.length >= Math.max(4, 2 * med);
 }
 
 /** Pagina's zonder vakken terwijl dezelfde pagina bij ≥ 60% van de andere documenten vakken heeft. */
@@ -2132,10 +2158,16 @@ function renderInspector() {
             { class: 'btn small split-btn', onclick: () => openSplitReview(splitGroup(d)), title: `Deel van "${d.splitInfo.from}": splitsing bekijken of aanpassen` },
             `✂ Splitsing bekijken (${splitGroup(d).length} kandidaten)`,
           )
-        : null,
+        : d.pages.length >= 2
+          ? el(
+              'div',
+              { class: 'inline split-row' },
+              el('button', { class: 'btn small split-btn', onclick: () => openSplitReview([d], d.splitSuggest), title: 'Eén scan met meerdere leerlingen zelf opdelen' }, d.splitSuggest ? `✂ Splitsen (voorstel: ${d.splitSuggest.length + 1} toetsen)…` : '✂ Splitsen…'),
+              el('button', { class: 'btn small', onclick: () => openAnalysis(d), title: 'Waarom is dit bestand (niet) automatisch gesplitst?' }, 'Waarom niet gesplitst?'),
+            )
+          : null,
       more('doc', 'Meer documentacties',
         el('button', { class: 'btn small', onclick: () => exportAll([d]) }, '⬇ Alleen dit document exporteren'),
-        d.splitInfo ? null : el('button', { class: 'btn small', onclick: () => openSplitReview([d], d.splitSuggest), disabled: d.pages.length < 2, title: 'Eén scan met meerdere leerlingen opdelen' }, '✂ Splitsen…'),
         el(
           'button',
           {
@@ -2432,13 +2464,27 @@ function openAnalysis(d: Doc) {
         `Lijkt ${r.starts.length + 1} toetsen te bevatten (${r.method === 'ritme' ? 'vast aantal pagina\'s per leerling' : 'bij elk voorblad'}), beginnend op pagina ${[0, ...r.starts].map((i) => i + 1).join(', ')}. `,
         r.sure ? 'Zeker genoeg om automatisch te splitsen.' : 'Niet zeker genoeg om dat automatisch te doen.',
       ),
-      el('button', { class: 'btn small', onclick: () => { close(); openSplitReview([d], r.starts); } }, `✂ Bekijken: ${r.starts.length + 1} toetsen`),
+      el(
+        'div',
+        { class: 'inline' },
+        el('button', { class: 'btn small', onclick: () => { close(); openSplitReview([d], r.starts); } }, `✂ Bekijken: ${r.starts.length + 1} toetsen`),
+        el('button', { class: 'btn small primary', disabled: unfinished, title: 'Meteen opdelen zoals hierboven voorgesteld', onclick: () => { close(); applySplitEdit([d], r.starts, `automatisch, opnieuw geanalyseerd (${r.method === 'ritme' ? 'vast ritme' : 'bij elk voorblad'})`, analysis!.log); } }, '✂ Nu splitsen'),
+      ),
     );
   } else {
-    splitSection.push(el('p', {}, unfinished ? 'De detectie is nog niet klaar voor alle pagina\'s.' : 'Geen klassenscan herkend: dit document wordt als één toets behandeld.'));
+    splitSection.push(
+      el(
+        'p',
+        {},
+        unfinished
+          ? 'De detectie is nog niet klaar voor alle pagina\'s.'
+          : 'Geen klassenscan herkend: dit document wordt als één toets behandeld. De redenen staan hieronder. Tip: staat er op pagina 1 geen naamvak, teken er dan een (soort "Naam") en open dit venster opnieuw; de analyse wordt dan opnieuw gedaan.',
+      ),
+      el('button', { class: 'btn small', onclick: () => { close(); openSplitReview([d]); } }, '✂ Zelf splitsen…'),
+    );
   }
   const log = info?.log ?? analysis?.log ?? [];
-  if (log.length) splitSection.push(el('details', { class: 'more' }, el('summary', {}, 'Afwegingen van de splitsheuristiek'), el('ol', { class: 'an-log' }, ...log.map((l) => el('li', {}, l)))));
+  if (log.length) splitSection.push(el('details', { class: 'more', open: !info && !analysis?.result }, el('summary', {}, 'Afwegingen van de splitsheuristiek'), el('ol', { class: 'an-log' }, ...log.map((l) => el('li', {}, l)))));
 
   const fmt = (x: number | null) => (x === null ? '–' : `${Math.round(x * 100)}%`);
   const rows = d.pages.map((p) => {
