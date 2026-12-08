@@ -593,7 +593,7 @@ function splitGroup(d: Doc): Doc[] {
 }
 
 /** Splitsing (opnieuw) toepassen op een groep documenten; kandidaatnummers zoveel mogelijk behouden. */
-function applySplitEdit(list: Doc[], starts: number[], how: string, log: string[] = []) {
+function applySplitEdit(list: Doc[], starts: number[], how: string, log: string[] = [], firstBoxes?: Box[]) {
   const oldNums = list.map((d) => d.num);
   const oldStudents = list.map((d) => d.student);
   const name = list[0].splitInfo?.from ?? list[0].name;
@@ -615,7 +615,16 @@ function applySplitEdit(list: Doc[], starts: number[], how: string, log: string[
     else if (taken.has(p.num)) p.num = uniqueNumber(S.numMin, S.numMax, taken);
     taken.add(p.num);
   });
-  toast(`Opgesplitst in ${parts.length} documenten.`);
+  // Vakken van pagina 1 (bijv. een aangewezen naamvak) op de eerste pagina van elke leerling zetten.
+  let copied = 0;
+  if (firstBoxes?.length)
+    for (const p of parts.slice(1)) {
+      const fp = p.pages[0];
+      if (fp.boxes.some((b) => b.kind === 'naam')) continue;
+      fp.boxes.push(...firstBoxes.map((b) => ({ ...b, id: uid(), source: 'handmatig' as const })));
+      copied++;
+    }
+  toast(`Opgesplitst in ${parts.length} documenten.${copied ? ` Vakken van pagina 1 overgenomen bij ${copied} leerling${copied === 1 ? '' : 'en'}: controleer of ze goed staan.` : ''}`);
   renderAll();
 }
 
@@ -990,9 +999,22 @@ function openSplitReview(list: Doc[], initial?: number[], onDone?: () => void) {
     return Array.from({ length: Math.ceil(n / k) - 1 }, (_, j) => (j + 1) * k);
   };
   const close = () => dlg.close();
+  // Vakken van pagina 1 meenemen naar de eerste pagina van elke leerling (voor scans waar de
+  // detectie het naamvak niet vindt; de gebruiker wijst het één keer aan op pagina 1).
+  const firstBoxes = pages[0].boxes.map((b) => structuredClone(b));
+  const copyCb = el('input', { type: 'checkbox' }) as HTMLInputElement;
+  copyCb.checked = firstBoxes.some((b) => b.kind === 'naam');
+  const copyRow = firstBoxes.length
+    ? el(
+        'label',
+        { class: 'inline', title: 'Handig als de naam bij elke leerling op dezelfde plek staat, maar alleen op pagina 1 een naamvak gevonden of aangewezen is.' },
+        copyCb,
+        `Vakken van pagina 1 (${firstBoxes.length}) overnemen op de eerste pagina van elke leerling zonder naamvak`,
+      )
+    : null;
   const apply = (xs: number[], how: string) => {
     close();
-    applySplitEdit(list, xs, how, analysis.log);
+    applySplitEdit(list, xs, how, analysis.log, copyCb.checked ? firstBoxes : undefined);
   };
   const SHOWS: [SrShow, string, string][] = [
     ['vakken', 'Vakken', 'Scan met de vakken die weggehaald worden'],
@@ -1046,6 +1068,7 @@ function openSplitReview(list: Doc[], initial?: number[], onDone?: () => void) {
       'div',
       { class: 'dfoot' },
       el('button', { class: 'btn', onclick: () => apply([], 'niet gesplitst'), title: 'Alles één document laten' }, 'Niet splitsen'),
+      copyRow,
       el('span', { class: 'spacer' }),
       el('button', { class: 'btn', onclick: close }, list.length > 1 ? 'Sluiten (zo laten)' : 'Annuleren'),
       el('button', { class: 'btn primary', onclick: () => apply(sorted(), 'aangepast in het splitsvenster') }, 'Toepassen'),
@@ -1793,6 +1816,13 @@ function attachOverlayEvents(ov: HTMLDivElement) {
       if (r.w > 0.006 && r.h > 0.004) {
         snapshot();
         const b: Box = { id: uid(), ...r, kind: 'handmatig', source: 'handmatig', rot: guessRot(p), text: !p.boxes.some((x) => x.text) && !!cur && pageNeedsText(cur, p) };
+        if (pointNaam && cur === pointNaam && curPage === 0) {
+          // Aangewezen vanuit het analysevenster: dit is het naamvak; daarna meteen splitsen.
+          b.kind = 'naam';
+          const d = pointNaam;
+          pointNaam = null;
+          setTimeout(() => toast(`Naamvak op pagina 1 gezet. Deel de scan nu op, bijv. met "Elke … pagina's".`, { label: '✂ Splitsen…', run: () => openSplitReview([d]) }), 0);
+        }
         p.boxes.push(b);
         selBox = b.id;
         markDirty();
@@ -2440,6 +2470,18 @@ function showExportDialog(results: ExportResult[]) {
 
 // ───────────────────────── Analyse (oogje) ─────────────────────────
 
+/** Document waarvoor de gebruiker op pagina 1 het naamvak aanwijst (het volgende getekende vak). */
+let pointNaam: Doc | null = null;
+
+function pointNaamOn(d: Doc) {
+  cur = d;
+  curPage = 0;
+  selBox = null;
+  pointNaam = d;
+  renderAll();
+  toast('Sleep op pagina 1 een vak om de naam van de leerling. Daarna kun je meteen splitsen.');
+}
+
 /** Laat zien wat de tekstherkenning per pagina zag en hoe de splitsheuristiek besliste. */
 function openAnalysis(d: Doc) {
   const dlg = el('dialog', { class: 'wide' });
@@ -2480,7 +2522,14 @@ function openAnalysis(d: Doc) {
           ? 'De detectie is nog niet klaar voor alle pagina\'s.'
           : 'Geen klassenscan herkend: dit document wordt als één toets behandeld. De redenen staan hieronder. Tip: staat er op pagina 1 geen naamvak, teken er dan een (soort "Naam") en open dit venster opnieuw; de analyse wordt dan opnieuw gedaan.',
       ),
-      el('button', { class: 'btn small', onclick: () => { close(); openSplitReview([d]); } }, '✂ Zelf splitsen…'),
+      el(
+        'div',
+        { class: 'inline' },
+        !unfinished && !d.pages[0].boxes.some((b) => b.kind === 'naam')
+          ? el('button', { class: 'btn small primary', title: 'Teken op pagina 1 een vak om de naam; daarna kun je splitsen en dat vak bij elke leerling overnemen', onclick: () => { close(); pointNaamOn(d); } }, '📍 Naamvak op pagina 1 aanwijzen')
+          : null,
+        el('button', { class: 'btn small', onclick: () => { close(); openSplitReview([d]); } }, '✂ Zelf splitsen…'),
+      ),
     );
   }
   const log = info?.log ?? analysis?.log ?? [];
