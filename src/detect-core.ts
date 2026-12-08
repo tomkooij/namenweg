@@ -1187,17 +1187,29 @@ export function markerFields(squares: MarkerSquare[]): { rect: PxRect; vertical:
   return anti.length > main.length ? anti : main;
 }
 
+/** Zoveel mm minder hoog dan eerst gemeten (kopstrook bij het logo en invulblok met meerdere
+ * regels): er is ook papier met een kleinere kop, waar de strook anders over de eerste regel van
+ * de leerling viel. */
+export const KOP_MINDER_MM = 8;
+
 /**
  * Kopstrook: staat het kopwoord (logo) bovenaan, dan gaat de hele bovenkant weg: van de
  * bovenrand tot iets onder het invulblok naast het logo (0,65 × de breedte van het kopwoord
- * onder de bovenkant ervan, of verder als daar nog een gevonden vak doorloopt). Over de volle
+ * onder de bovenkant ervan, min KOP_MINDER_MM, of verder als daar nog een gevonden vak doorloopt). Over de volle
  * breedte; bij een liggende pagina (twee A4's naast elkaar) alleen de helft met het logo.
  * Alles in pixels van de pagina. undefined als het kopwoord niet bovenaan staat.
  */
-export function kopStrip(kop: { x: number; y: number; w: number; h: number }, W: number, H: number, boxes: { x: number; y: number; w: number; h: number; kind: BoxKind }[] = []): PxRect | undefined {
+export function kopStrip(
+  kop: { x: number; y: number; w: number; h: number },
+  W: number,
+  H: number,
+  boxes: { x: number; y: number; w: number; h: number; kind: BoxKind }[] = [],
+  /** Pixels per mm; standaard: de hoogte is 297 mm (A4 staand, of twee A4's naast elkaar). */
+  pxPerMm = H / 297,
+): PxRect | undefined {
   if (kop.y > 0.25) return undefined;
   const kw = kop.w * W;
-  let y1 = kop.y * H + 0.65 * kw;
+  let y1 = Math.max(kop.y * H + kop.h * H, kop.y * H + 0.65 * kw - KOP_MINDER_MM * pxPerMm);
   const landscape = W > H;
   const right = kop.x + kop.w / 2 > 0.5;
   const x0 = landscape && right ? W / 2 : 0;
@@ -1224,7 +1236,7 @@ const KOPBLOK_ANDER = new Set(['vak', 'datum', 'klas', 'cijfer', 'examen', 'exam
  * het laagste label, over de volle breedte (bij een liggende pagina de helft met de labels).
  * `words` in pixels van de hele pagina; alleen woorden in de bovenste 25% tellen.
  */
-export function headerBlockStrip(words: OcrWord[], W: number, H: number): PxRect | undefined {
+export function headerBlockStrip(words: OcrWord[], W: number, H: number, pxPerMm = H / 297): PxRect | undefined {
   // Een label in een invulblok eindigt op ":" (of "."), eventueel na een tweede woord ("Naam
   // kandidaat:", "Examen no.:"). Zo tellen "naam" en "klas" in een zin ("Vul je naam en klas
   // hierboven in") niet mee.
@@ -1249,10 +1261,12 @@ export function headerBlockStrip(words: OcrWord[], W: number, H: number): PxRect
   );
   if (!ander.length) return undefined;
   const block = [naam.w, ...ander.map((h) => h.w)];
-  let y1 = Math.max(...block.map((w) => w.y1)) + 3 * lineH;
+  const lowest = Math.max(...block.map((w) => w.y1));
+  let y1 = lowest + 3 * lineH;
   // Invulblok met meerdere regels (Vak/Datum/Cijfer/Examen): alle regels meenemen, ook als de OCR
-  // de onderste labels mist (ongeveer drie regels plus het handschrift eronder).
-  if (ander.some((h) => h.t !== 'klas')) y1 = Math.max(y1, naam.w.y0 + 9 * lineH);
+  // de onderste labels mist (ongeveer drie regels plus het handschrift eronder), min KOP_MINDER_MM;
+  // maar altijd minstens een regel onder het laagste gelezen label.
+  if (ander.some((h) => h.t !== 'klas')) y1 = Math.max(lowest + lineH, Math.max(y1, naam.w.y0 + 9 * lineH) - KOP_MINDER_MM * pxPerMm);
   const cx = block.reduce((a, w) => a + (w.x0 + w.x1) / 2, 0) / block.length;
   const landscape = W > H;
   return { x0: landscape && cx > W / 2 ? W / 2 : 0, y0: 0, x1: landscape && cx <= W / 2 ? W / 2 : W, y1: Math.min(H, y1) };

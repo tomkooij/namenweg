@@ -63,8 +63,15 @@ describe('kopstrook', () => {
     expect(r.x0).toBe(0);
     expect(r.x1).toBe(A4.W);
     expect(r.y0).toBe(0);
-    expect(r.y1 / A4.H).toBeGreaterThan(0.14);
-    expect(r.y1 / A4.H).toBeLessThan(0.17);
+    expect(r.y1 / A4.H).toBeGreaterThan(0.12);
+    expect(r.y1 / A4.H).toBeLessThan(0.15);
+  });
+  it('8 mm minder hoog dan 0,65 × de breedte van het kopwoord', async () => {
+    const { kopStrip } = await import('../../src/detect-core');
+    const kop = { x: 0.145, y: 0.065, w: 0.207, h: 0.02 };
+    const r = kopStrip(kop, A4.W, A4.H, [], 200 / 25.4)!;
+    const zonder = kop.y * A4.H + 0.65 * kop.w * A4.W + 0.005 * A4.H;
+    expect(zonder - r.y1).toBeCloseTo(8 * (200 / 25.4), 5);
   });
   it('loopt door tot onder een vak dat in de strook begint', async () => {
     const { kopStrip } = await import('../../src/detect-core');
@@ -88,7 +95,10 @@ describe('invulblok herkennen aan de labels', () => {
   it('Naam + Vak/Datum/Klas bovenaan: strook tot onder het laagste label', async () => {
     const { headerBlockStrip } = await import('../../src/detect-core');
     const r = headerBlockStrip([w('Naam:', 820, 100), w('Vak:', 820, 160), w('Datum:', 820, 220), w('Klas:', 1250, 220), w('Opgave', 200, 600)], 1654, 2339)!;
-    expect(r).toEqual({ x0: 0, y0: 0, x1: 1654, y1: 100 + 9 * 25 });
+    // 9 regels onder "Naam" min 8 mm, maar minstens een regel onder het laagste label (Datum/Klas).
+    expect(r).toEqual({ x0: 0, y0: 0, x1: 1654, y1: Math.max(245 + 25, 100 + 9 * 25 - 8 * (2339 / 297)) });
+    const ruim = headerBlockStrip([w('Naam:', 820, 100), w('Vak:', 820, 130)], 1654, 2339)!;
+    expect(ruim.y1).toBeCloseTo(100 + 9 * 25 - 8 * (2339 / 297), 5);
   });
   it('niet bij alleen "Naam", of lager op de pagina, of bij lage zekerheid', async () => {
     const { headerBlockStrip } = await import('../../src/detect-core');

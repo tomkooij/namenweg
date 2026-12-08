@@ -93,7 +93,7 @@ async function readTop(canvas: HTMLCanvasElement, settings: Settings) {
   const words = await recognize(top);
   const f = top.height / H;
   const mm = settings.ocrDpi / 25.4;
-  const block = settings.kopBlok ? headerBlockStrip(words, W, H) : undefined;
+  const block = settings.kopBlok ? headerBlockStrip(words, W, H, settings.ocrDpi / 25.4) : undefined;
   // Slanke kaders (op vorm); bevestigd als er "Naam"/"Klas" in staat.
   const frames: { r: PxRect; ok: boolean; why: string }[] = [];
   if (settings.kopKader)
@@ -176,7 +176,7 @@ export async function detectPage(canvas: HTMLCanvasElement, settings: Settings, 
   // Bovenstroken (logo, invulblok, naamkader) samen: de ruimste.
   const found: { r: PxRect; why: string }[] = [];
   if (top) {
-    const k = top.kop && kopStrip(top.kop, W, H, res?.boxes ?? []);
+    const k = top.kop && kopStrip(top.kop, W, H, res?.boxes ?? [], settings.ocrDpi / 25.4);
     if (k) found.push({ r: k, why: 'logo' });
     if (top.block) found.push({ r: top.block, why: 'invulblok (Naam, Vak/Datum/Klas)' });
     const fr = top.frames.find((x) => x.ok);
